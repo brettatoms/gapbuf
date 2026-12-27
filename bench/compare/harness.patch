@@ -1212,10 +1212,10 @@ index 6b131a8..54816a0 100644
 +memory = []
 diff --git a/build.rs b/build.rs
 new file mode 100644
-index 0000000..72ee74b
+index 0000000..752b2fb
 --- /dev/null
 +++ b/build.rs
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,37 @@
 +//! Links libgapbuf.a. GAPBUF_DIR is the root of the gapbuf repository.
 +fn main() {
 +    let dir = std::env::var("GAPBUF_DIR").expect("set GAPBUF_DIR to the gapbuf directory");
@@ -1240,7 +1240,7 @@ index 0000000..72ee74b
 +    }
 +    println!("cargo:rerun-if-changed={dir}/build/libemacsgap.a");
 +    println!("cargo:rustc-link-lib=static=emacsgap");
-+    for lib in ["bvis", "bvim"] {
++    for lib in ["bvis", "bvim", "bfred"] {
 +        println!("cargo:rerun-if-changed={dir}/build/lib{lib}.a");
 +        println!("cargo:rustc-link-lib=static={lib}");
 +    }
@@ -1248,14 +1248,17 @@ index 0000000..72ee74b
 +    println!("cargo:rustc-link-lib=ncurses");
 +    if std::env::var("CARGO_CFG_TARGET_OS").unwrap() == "macos" {
 +        println!("cargo:rustc-link-lib=iconv");
++        println!("cargo:rustc-link-lib=c++");
++    } else {
++        println!("cargo:rustc-link-lib=stdc++");
 +    }
 +}
 diff --git a/src/editor.rs b/src/editor.rs
 new file mode 100644
-index 0000000..06cdb54
+index 0000000..3bc4149
 --- /dev/null
 +++ b/src/editor.rs
-@@ -0,0 +1,490 @@
+@@ -0,0 +1,543 @@
 +//! Tasks that a text editor does, on a large source file.
 +//!
 +//! Every task returns a checksum of what it read, so that a test can check that
@@ -1269,6 +1272,13 @@ index 0000000..06cdb54
 +
 +/// The lines on a screen.
 +pub const SCREEN: usize = 50;
++
++/// An edit that an editor's undo history remembers.
++pub struct Edit {
++    pos: usize,
++    old: String,
++    new: &'static str,
++}
 +
 +pub trait Editor: Rope + for<'a> From<&'a str> {
 +    /// Call f with the pieces of the text in range, until it returns false.
@@ -1323,6 +1333,23 @@ index 0000000..06cdb54
 +    /// A copy of the text that doesn't change with the original.
 +    type Snapshot;
 +    fn snapshot(&self) -> Self::Snapshot;
++
++    /// The edits between these calls are 1 undo step.
++    fn start_command(&mut self) {}
++    fn end_command(&mut self) {}
++
++    /// Undo or redo the last command. Libraries without their own undo repeat the
++    /// edits, which is what most editors on top of them do.
++    fn undo(&mut self, command: &[Edit]) {
++        for e in command.iter().rev() {
++            self.edit_at(e.pos, e.new.len(), &e.old);
++        }
++    }
++    fn redo(&mut self, command: &[Edit]) {
++        for e in command {
++            self.edit_at(e.pos, e.old.len(), e.new);
++        }
++    }
 +}
 +
 +/// The methods for libraries that can look up lines.
@@ -1689,8 +1716,8 @@ index 0000000..06cdb54
 +    at as u64
 +}
 +
-+/// Paste 3,000 lines, undo it, and redo it.
-+fn paste_and_undo<T: Editor>(t: &mut T, file: &File) -> u64 {
++/// Paste 3,000 lines, remove them, and paste them again.
++fn paste_and_remove<T: Editor>(t: &mut T, file: &File) -> u64 {
 +    t.insert_at(file.middle, &file.paste);
 +    t.del_at(file.middle, file.paste.len());
 +    t.insert_at(file.middle, &file.paste);
@@ -1704,6 +1731,35 @@ index 0000000..06cdb54
 +        t.insert_at(t.byte_len(), "12:00:01 GET /index.html 200\n");
 +    }
 +    0
++}
++
++/// 1 command that replaces every match.
++pub fn big_command(file: &File) -> Vec<Vec<Edit>> {
++    let edit = |(i, at): (usize, &usize)| Edit { pos: at + i, old: WORD.into(), new: "symbol" };
++    vec![file.matches.iter().enumerate().map(edit).collect()]
++}
++
++/// 1,000 commands that each insert a character somewhere else.
++pub fn many_commands(file: &File) -> Vec<Vec<Edit>> {
++    let edit = |i: usize| Edit { pos: i * 104_729 % file.text.len(), old: String::new(), new: "x" };
++    (1..=1000).map(|i| vec![edit(i)]).collect()
++}
++
++/// Make edits, and remember them in the way that the library does it.
++pub fn do_commands<T: Editor>(t: &mut T, commands: &[Vec<Edit>]) {
++    for command in commands {
++        t.start_command();
++        for e in command {
++            t.edit_at(e.pos, e.old.len(), e.new);
++        }
++        t.end_command();
++    }
++}
++
++/// Undo all the commands, and then redo them.
++pub fn undo_and_redo<T: Editor>(t: &mut T, commands: &[Vec<Edit>]) {
++    commands.iter().rev().for_each(|c| t.undo(c));
++    commands.iter().for_each(|c| t.redo(c));
 +}
 +
 +/// Edits in 5 places that keep the length of the text.
@@ -1736,7 +1792,7 @@ index 0000000..06cdb54
 +        ("replace_all", replace_all),
 +        ("indent_lines", indent_lines),
 +        ("move_line_down", move_line_down),
-+        ("paste_and_undo", paste_and_undo),
++        ("paste_and_remove", paste_and_remove),
 +    ]
 +}
 +
@@ -1748,13 +1804,14 @@ index 0000000..06cdb54
 +}
 diff --git a/src/editors.rs b/src/editors.rs
 new file mode 100644
-index 0000000..23f2e41
+index 0000000..9190faa
 --- /dev/null
 +++ b/src/editors.rs
-@@ -0,0 +1,137 @@
-+//! The piece table from vis and the tree of blocks from Vim. See
-+//! bench/compare/vis_text.c and vim_lines.c in gapbuf.
-+use crate::editor::Editor;
+@@ -0,0 +1,206 @@
++//! The piece table from vis, the piece tree from fredbuf, and the tree of blocks
++//! from Vim. See vis_text.c, fredbuf_tree.cc, and vim_lines.c in bench/compare in
++//! gapbuf.
++use crate::editor::{Edit, Editor};
 +use crate::rope::Rope;
 +use std::ffi::c_void;
 +use std::ops::Range;
@@ -1769,7 +1826,7 @@ index 0000000..23f2e41
 +
 +macro_rules! c_editor {
 +    ($name:ident, $label:expr, $load:expr, $new:ident, $free:ident, $length:ident, $insert:ident,
-+     $delete:ident, $line_start:ident, $line_of:ident, $read:ident, { $($skip_lines:item)? }) => {
++     $delete:ident, $line_start:ident, $line_of:ident, $read:ident, { $($items:item)* }) => {
 +        extern "C" {
 +            fn $new() -> *mut c_void;
 +            fn $free(t: *mut c_void);
@@ -1791,10 +1848,8 @@ index 0000000..23f2e41
 +
 +        impl From<&str> for $name {
 +            fn from(text: &str) -> Self {
-+                let t = <Self as Rope>::new();
-+                let load: unsafe fn(*mut c_void, &str) = $load;
-+                unsafe { load(t.0, text) };
-+                t
++                let load: unsafe fn(&str) -> *mut c_void = $load;
++                $name(unsafe { load(text) })
 +            }
 +        }
 +
@@ -1850,27 +1905,51 @@ index 0000000..23f2e41
 +            fn line_of(&self, pos: usize) -> usize {
 +                unsafe { $line_of(self.0, pos) }
 +            }
-+            $($skip_lines)?
-+            type Snapshot = String;
-+            fn snapshot(&self) -> String {
-+                Rope::to_string(self)
-+            }
++            $($items)*
 +        }
 +    };
 +}
 +
-+unsafe fn load_vis(t: *mut c_void, text: &str) {
++unsafe fn load_vis(text: &str) -> *mut c_void {
++    let t = bvis_new();
 +    bvis_insert(t, 0, text.as_ptr(), text.len());
++    bvis_end_step(t);
++    t
 +}
 +
 +extern "C" {
 +    fn bvim_load(t: *mut c_void, text: *mut u8, n: usize);
++    fn bvis_end_step(t: *mut c_void);
++    fn bvis_undo(t: *mut c_void) -> i32;
++    fn bvis_redo(t: *mut c_void) -> i32;
++    fn bfred_load(text: *const u8, n: usize) -> *mut c_void;
++    fn bfred_snapshot(t: *const c_void) -> *mut c_void;
++    fn bfred_snapshot_free(s: *mut c_void);
++    fn bfred_start_command(t: *mut c_void);
++    fn bfred_end_command(t: *mut c_void);
++    fn bfred_undo(t: *mut c_void) -> i32;
++    fn bfred_redo(t: *mut c_void) -> i32;
 +}
 +
 +/// Vim reads a file into its own memory first, and changes it while loading.
-+unsafe fn load_vim(t: *mut c_void, text: &str) {
++unsafe fn load_vim(text: &str) -> *mut c_void {
++    let t = bvim_new();
 +    let mut copy = text.as_bytes().to_vec();
 +    bvim_load(t, copy.as_mut_ptr(), copy.len());
++    t
++}
++
++unsafe fn load_fred(text: &str) -> *mut c_void {
++    bfred_load(text.as_ptr(), text.len())
++}
++
++/// A version of the text in fredbuf.
++pub struct FredSnapshot(*mut c_void);
++
++impl Drop for FredSnapshot {
++    fn drop(&mut self) {
++        unsafe { bfred_snapshot_free(self.0) }
++    }
 +}
 +
 +c_editor!(
@@ -1878,12 +1957,58 @@ index 0000000..23f2e41
 +    bvis_line_start, bvis_line_of, bvis_read,
 +    // To redraw, vis reads forward from the top of the screen, which is what the
 +    // default does.
-+    {}
++    {
++        type Snapshot = String;
++        fn snapshot(&self) -> String {
++            Rope::to_string(self)
++        }
++        fn start_command(&mut self) {
++            unsafe { bvis_end_step(self.0) }
++        }
++        fn end_command(&mut self) {
++            unsafe { bvis_end_step(self.0) }
++        }
++        fn undo(&mut self, _: &[Edit]) {
++            assert!(unsafe { bvis_undo(self.0) } != 0);
++        }
++        fn redo(&mut self, _: &[Edit]) {
++            assert!(unsafe { bvis_redo(self.0) } != 0);
++        }
++    }
++);
++c_editor!(
++    Fred, "fredbuf", load_fred, bfred_new, bfred_free, bfred_length, bfred_insert, bfred_delete,
++    bfred_line_start, bfred_line_of, bfred_read,
++    {
++        fn skip_lines(&self, pos: usize, n: usize) -> usize {
++            self.line_start(self.line_of(pos) + n)
++        }
++        type Snapshot = FredSnapshot;
++        fn snapshot(&self) -> FredSnapshot {
++            FredSnapshot(unsafe { bfred_snapshot(self.0) })
++        }
++        fn start_command(&mut self) {
++            unsafe { bfred_start_command(self.0) }
++        }
++        fn end_command(&mut self) {
++            unsafe { bfred_end_command(self.0) }
++        }
++        fn undo(&mut self, _: &[Edit]) {
++            assert!(unsafe { bfred_undo(self.0) } != 0);
++        }
++        fn redo(&mut self, _: &[Edit]) {
++            assert!(unsafe { bfred_redo(self.0) } != 0);
++        }
++    }
 +);
 +c_editor!(
 +    Vim, "Vim", load_vim, bvim_new, bvim_free, bvim_length, bvim_insert, bvim_delete,
 +    bvim_line_start, bvim_line_of, bvim_read,
 +    {
++        type Snapshot = String;
++        fn snapshot(&self) -> String {
++            Rope::to_string(self)
++        }
 +        fn skip_lines(&self, pos: usize, n: usize) -> usize {
 +            self.line_start(self.line_of(pos) + n)
 +        }
@@ -2413,7 +2538,7 @@ index 0000000..ee40220
 +    }
 +}
 diff --git a/src/main.rs b/src/main.rs
-index 21720d7..6182e72 100644
+index 21720d7..e693a6e 100644
 --- a/src/main.rs
 +++ b/src/main.rs
 @@ -1,19 +1,30 @@
@@ -2427,7 +2552,7 @@ index 21720d7..6182e72 100644
 +#[cfg(feature = "memory")]
 +mod memory;
  mod rope;
-+use self::editors::{Vim, Vis};
++use self::editors::{Fred, Vim, Vis};
 +use self::emacs::Emacs;
 +use self::gapbuf::Gapbuf;
  use self::rope::*;
@@ -2519,9 +2644,9 @@ index 21720d7..6182e72 100644
 +        self.len()
 +    }
 +
-     fn byte_len(&self) -> usize {
-         self.len()
-     }
++    fn byte_len(&self) -> usize {
++        self.len()
++    }
 +
 +    fn line_search(&self, re: &regex::Regex) -> usize {
 +        self.full_search(re)
@@ -2553,9 +2678,9 @@ index 21720d7..6182e72 100644
 +        self.len()
 +    }
 +
-+    fn byte_len(&self) -> usize {
-+        self.len()
-+    }
+     fn byte_len(&self) -> usize {
+         self.len()
+     }
 +
 +    fn line_search(&self, re: &regex::Regex) -> usize {
 +        self.full_search(re)
@@ -2956,7 +3081,7 @@ index 21720d7..6182e72 100644
          let id = BenchmarkId::new("crop", size);
          group.bench_with_input(id, size, build_string::<Crop>);
      }
-@@ -640,6 +851,177 @@ const DATASETS: &[&str] = &[
+@@ -640,6 +851,209 @@ const DATASETS: &[&str] = &[
      "friendsforever_flat",
  ];
  
@@ -3040,6 +3165,7 @@ index 21720d7..6182e72 100644
 +    add::<Zed>(&mut group, "zed", &file);
 +    add::<Vis>(&mut group, "vis", &file);
 +    add::<Vim>(&mut group, "vim", &file);
++    add::<Fred>(&mut group, "fredbuf", &file);
 +    group.bench_function(BenchmarkId::new("gapbuf_mirror", "type_with_snapshots"), |b| {
 +        b.iter_batched(
 +            || gapbuf::Mirrored::new(editor::open(&file)),
@@ -3047,6 +3173,36 @@ index 21720d7..6182e72 100644
 +            BatchSize::LargeInput,
 +        )
 +    });
++    group.finish();
++}
++
++/// Undo all the edits, and then redo them.
++fn bench_undo(c: &mut Criterion) {
++    let mut group = c.benchmark_group("undo_and_redo");
++    let file = load_file();
++    let tasks = [("big_command", editor::big_command(&file)), ("many_commands", editor::many_commands(&file))];
++    for (task, commands) in &tasks {
++        macro_rules! bench {
++            ($($name:expr, $t:ty);*) => {$(
++                group.bench_function(BenchmarkId::new($name, task), |b| {
++                    b.iter_batched(
++                        || {
++                            let mut t = editor::open::<$t>(&file);
++                            editor::do_commands(&mut t, commands);
++                            t
++                        },
++                        |mut t| {
++                            editor::undo_and_redo(&mut t, commands);
++                            t
++                        },
++                        BatchSize::LargeInput,
++                    )
++                });
++            )*};
++        }
++        bench!("gapbuf", Gapbuf; "emacs", Emacs; "buffer", Buffer; "crop", Crop; "jumprope", JumpRope;
++               "ropey", Ropey; "ropey2", Ropey2; "zed", Zed; "vis", Vis; "vim", Vim; "fredbuf", Fred);
++    }
 +    group.finish();
 +}
 +
@@ -3068,7 +3224,7 @@ index 21720d7..6182e72 100644
 +        )*};
 +    }
 +    bench!("gapbuf", Gapbuf; "emacs", Emacs; "buffer", Buffer; "crop", Crop; "jumprope", JumpRope;
-+           "ropey", Ropey; "ropey2", Ropey2; "zed", Zed; "vis", Vis; "vim", Vim);
++           "ropey", Ropey; "ropey2", Ropey2; "zed", Zed; "vis", Vis; "vim", Vim; "fredbuf", Fred);
 +    group.finish();
 +}
 +
@@ -3127,6 +3283,7 @@ index 21720d7..6182e72 100644
 +        bench!("zed", Zed);
 +        bench!("vis", Vis);
 +        bench!("vim", Vim);
++        bench!("fredbuf", Fred);
 +    }
 +    group.finish();
 +}
@@ -3134,7 +3291,7 @@ index 21720d7..6182e72 100644
  fn realworld_unicode(c: &mut Criterion) {
      for name in DATASETS {
          let mut group = c.benchmark_group("realworld_unicode");
-@@ -689,10 +1071,16 @@ fn realworld_ascii(c: &mut Criterion) {
+@@ -689,10 +1103,17 @@ fn realworld_ascii(c: &mut Criterion) {
              });
          }
  
@@ -3143,6 +3300,7 @@ index 21720d7..6182e72 100644
 +        x::<Emacs>(&mut group, name, &test_data);
 +        x::<Vim>(&mut group, name, &test_data);
 +        x::<Vis>(&mut group, name, &test_data);
++        x::<Fred>(&mut group, name, &test_data);
          x::<Crop>(&mut group, name, &test_data);
          x::<JumpRope>(&mut group, name, &test_data);
          x::<Ropey>(&mut group, name, &test_data);
@@ -3151,7 +3309,7 @@ index 21720d7..6182e72 100644
          group.finish();
      }
  }
-@@ -700,20 +1088,191 @@ fn realworld_ascii(c: &mut Criterion) {
+@@ -700,20 +1121,217 @@ fn realworld_ascii(c: &mut Criterion) {
  criterion_group!(
      benches,
      bench_create,
@@ -3172,6 +3330,7 @@ index 21720d7..6182e72 100644
 +    bench_editor_tasks,
 +    bench_move_by_character,
 +    bench_tree_sitter,
++    bench_undo,
  );
 -criterion_main!(benches);
 +fn main() {
@@ -3210,7 +3369,7 @@ index 21720d7..6182e72 100644
 +                }
 +            )*};
 +        }
-+        check!(Gapbuf, Buffer, Crop, JumpRope, Ropey, Ropey2, Zed, Vis, Vim);
++        check!(Gapbuf, Buffer, Crop, JumpRope, Ropey, Ropey2, Zed, Vis, Vim, Fred);
 +    }
 +
 +    #[test]
@@ -3235,15 +3394,40 @@ index 21720d7..6182e72 100644
 +                "ropey2" => with!(Ropey2),
 +                "zed" => with!(Zed),
 +                "vis" => with!(Vis),
-+                _ => with!(Vim),
++                "vim" => with!(Vim),
++                _ => with!(Fred),
 +            }
 +        };
 +        let mut sums = Vec::new();
-+        for name in ["gapbuf", "emacs", "buffer", "crop", "jumprope", "ropey", "ropey2", "zed", "vis", "vim"] {
++        for name in ["gapbuf", "emacs", "buffer", "crop", "jumprope", "ropey", "ropey2", "zed", "vis", "vim", "fredbuf"] {
 +            run(&mut sums, name);
 +        }
 +        println!("highlights: {sums:?}");
 +        assert!(sums[0] != 0 && sums.iter().all(|s| *s == sums[0]));
++    }
++
++    #[test]
++    fn undo_and_redo_restore_the_text() {
++        use editor::Editor;
++        let file = load_file();
++        for commands in [editor::big_command(&file), editor::many_commands(&file)] {
++            let mut expected = None;
++            macro_rules! check {
++                ($($t:ty),*) => {$(
++                    let mut t = editor::open::<$t>(&file);
++                    let before = Rope::to_string(&t);
++                    editor::do_commands(&mut t, &commands);
++                    let after = Rope::to_string(&t);
++                    assert!(before != after);
++                    assert!(*expected.get_or_insert_with(|| after.clone()) == after, "{}", <$t>::NAME);
++                    commands.iter().rev().for_each(|c| t.undo(c));
++                    assert!(Rope::to_string(&t) == before, "{} undo", <$t>::NAME);
++                    commands.iter().for_each(|c| t.redo(c));
++                    assert!(Rope::to_string(&t) == after, "{} redo", <$t>::NAME);
++                )*};
++            }
++            check!(Gapbuf, Buffer, Emacs, Crop, JumpRope, Ropey, Ropey2, Zed, Vis, Vim, Fred);
++        }
 +    }
 +
 +    #[test]
@@ -3285,7 +3469,7 @@ index 21720d7..6182e72 100644
 +                    assert!(Rope::to_string(&r) == session.end, "{} {}", <$t>::NAME, session.name);
 +                )*};
 +            }
-+            check!(Gapbuf, Buffer, Emacs, Crop, JumpRope, Ropey, Ropey2, Zed, Vis, Vim);
++            check!(Gapbuf, Buffer, Emacs, Crop, JumpRope, Ropey, Ropey2, Zed, Vis, Vim, Fred);
 +        }
 +    }
 +
@@ -3328,7 +3512,7 @@ index 21720d7..6182e72 100644
 +                        assert!(Rope::to_string(&r) == data.end_content, "{} {name}", <$t>::NAME);
 +                    )*};
 +                }
-+                check!(Emacs, Vim);
++                check!(Emacs, Vim, Fred);
 +                // vis needs several seconds for each of the long sessions.
 +                if data.len() < 50_000 {
 +                    check!(Vis);

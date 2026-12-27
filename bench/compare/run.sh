@@ -15,6 +15,7 @@ sessions=$build/compare-sessions
 harness_commit=12b7fb4e1541de27a6b1894b5ff467ff13d7d4bd
 zed_commit=653d9b9fb1201edc55902db5996e190e260f720c
 vis_commit=739d21b1cf22cc2e2d2df1848643f079c8c685ba
+fredbuf_commit=0fe604ab31cd49f96b23551a8e69a946f8e07d19
 vim_commit=79a9f8873fb53fedc0e2f9a646a1143076ed16ac # 9.2.1607
 emacs=https://raw.githubusercontent.com/emacs-mirror/emacs/emacs-31.1
 file=$build/xdisp.c
@@ -39,11 +40,17 @@ fetch() {
 fetch zed-industries/zed "$zed_commit" "$zed" \
     crates/rope crates/ztracing crates/ztracing_macro
 fetch martanne/vis "$vis_commit" "$build/vis"
+fetch cdacamar/fredbuf "$fredbuf_commit" "$build/fredbuf"
 fetch vim/vim "$vim_commit" "$build/vim"
 
 ${CC:-cc} -O2 -w -I"$build/vis" -c "$here/vis_text.c" -o "$build/vis/bvis.o"
 rm -f "$build/libbvis.a"
 ar rcs "$build/libbvis.a" "$build/vis/bvis.o"
+
+${CXX:-c++} -std=c++20 -O2 -DNDEBUG -w -I"$build/fredbuf" -c "$here/fredbuf_tree.cc" \
+    -o "$build/fredbuf/bfred.o"
+rm -f "$build/libbfred.a"
+ar rcs "$build/libbfred.a" "$build/fredbuf/bfred.o"
 
 # Build Vim the way that its unit tests do, with everything except main.
 # PKG_CONFIG=false keeps it from using optional libraries.

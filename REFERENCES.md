@@ -56,6 +56,14 @@ relates to.
   slower than the text storage. The highlighting tasks in `bench/compare` test
   that, and vis and Vim are included because of this article.
 
+- Cameron DaCamara.
+  [Text Editor Data Structures](https://cdacamar.github.io/data%20structures/algorithms/benchmarking/text%20editors/c++/editor-data-structures/).
+
+  Explains why its author chose a piece tree over a gap buffer and a rope, mostly
+  for cheap undo. The result is
+  [fredbuf](https://github.com/cdacamar/fredbuf), which `bench/compare` includes.
+  The undo tasks there test that reason.
+
 - vis, [text.c](https://github.com/martanne/vis/blob/master/text.c), and Vim,
   [memline.c](https://github.com/vim/vim/blob/master/src/memline.c).
 
