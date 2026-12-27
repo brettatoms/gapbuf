@@ -1,6 +1,9 @@
 # make         build the static libraries
 # make test    run the tests
 # make check   run everything that must pass before a commit
+# make valgrind
+#              run the tests under Valgrind (Linux)
+# make unicode download and run Unicode's own grapheme tests
 # make fuzz    fuzz for FUZZ_TIME seconds (needs a clang with libFuzzer)
 # make bench   run the benchmarks
 
@@ -27,7 +30,7 @@ LIB := gapbuf.c gapbuf_grapheme.c
 HDR := gapbuf.h gapbuf_grapheme.h
 TEST := test/test_gapbuf.c $(LIB)
 
-.PHONY: all test check sanitize analyze cpp fuzz bench clean
+.PHONY: all test check sanitize valgrind analyze cpp unicode fuzz bench clean
 
 all: $(B)/libgapbuf.a $(B)/libgapbuf_grapheme.a
 
@@ -52,6 +55,9 @@ $(B)/test-san: $(TEST) $(HDR) test/model.h | $(B)
 $(B)/test-cpp: test/test_cpp.cc all
 	$(CXX) $(CXXFLAGS) -Wall -Wextra -Werror $< $(B)/libgapbuf_grapheme.a $(B)/libgapbuf.a $(UTF8PROC_LIBS) -o $@
 
+$(B)/test-unicode: test/test_unicode.c $(LIB) $(HDR) | $(B)
+	$(CC) $(STD) $(WARN) -Werror $(SAN) $(UTF8PROC_CFLAGS) test/test_unicode.c $(LIB) $(UTF8PROC_LIBS) -o $@
+
 $(B)/fuzz: fuzz/fuzz_gapbuf.c $(LIB) $(HDR) test/model.h | $(B)
 	$(FUZZ_CC) $(STD) $(SAN) -fsanitize=fuzzer $(UTF8PROC_CFLAGS) fuzz/fuzz_gapbuf.c $(LIB) $(UTF8PROC_LIBS) -o $@
 
@@ -64,8 +70,19 @@ test: $(B)/test
 sanitize: $(B)/test-san
 	./$<
 
+valgrind: $(B)/test
+	valgrind --quiet --error-exitcode=1 --leak-check=full \
+		--errors-for-leak-kinds=all ./$< 40
+
 cpp: $(B)/test-cpp
 	./$<
+
+# Uses the test file for the Unicode version that utf8proc implements.
+unicode: $(B)/test-unicode
+	version=$$(./$<) && file=$(B)/GraphemeBreakTest-$$version.txt && \
+	{ test -f $$file || curl -fsSL -o $$file \
+	https://www.unicode.org/Public/$$version/ucd/auxiliary/GraphemeBreakTest.txt; } && \
+	./$< $$file
 
 analyze:
 	$(FUZZ_CC) --analyze --analyzer-output text -Xclang -analyzer-werror $(STD) $(UTF8PROC_CFLAGS) $(LIB)

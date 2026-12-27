@@ -66,14 +66,18 @@ static int is_break(utf8proc_int32_t a, utf8proc_int32_t b,
 }
 
 /* Whether there's a boundary between a and b no matter what comes before a.
- * Without state, utf8proc never breaks inside a pair of regional indicators or
- * after a zero width joiner. The Indic conjunct rule (GB9c) also looks further
- * back, but only when a is an Extend character. */
+ * Earlier text matters only in these cases:
+ *
+ *   - a is an Extend character or a zero width joiner, which can continue an
+ *     emoji sequence (GB11) or an Indic conjunct (GB9c).
+ *   - a and b are regional indicators, which pair up from the start of the run
+ *     (GB12 and GB13). With new state, utf8proc reports no break here. */
 static int is_certain_break(utf8proc_int32_t a, utf8proc_int32_t b) {
     if (a == INVALID || b == INVALID) return 1;
     unsigned bc = utf8proc_get_property(a)->boundclass;
+    utf8proc_int32_t state = 0;
     return bc != UTF8PROC_BOUNDCLASS_EXTEND && bc != UTF8PROC_BOUNDCLASS_ZWJ &&
-           utf8proc_grapheme_break(a, b);
+           utf8proc_grapheme_break_stateful(a, b, &state);
 }
 
 /* Two adjacent ASCII bytes always have a boundary between them, except for

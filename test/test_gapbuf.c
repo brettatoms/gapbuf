@@ -1,7 +1,12 @@
-/* Unit tests. Each test runs in turn and reports every failed check. */
+/* Unit tests. Each test runs in turn and reports every failed check.
+ *
+ * Usage: test [RUNS]. RUNS sets the length of the random test, for slow tools
+ * such as Valgrind.
+ */
 #include "model.h"
 
 static int failures;
+static long random_runs = 300;
 
 #define CHECK(cond)                                                       \
     do {                                                                  \
@@ -148,6 +153,46 @@ static void text_can_come_from_the_buffer_itself(void) {
     gapbuf_free(gb);
 }
 
+static void contiguous_moves_the_gap_out_of_the_range(void) {
+    gapbuf *gb = with_text("one\ntwo\nthree\n");
+    CHECK(gapbuf_insert(gb, 5, "W", 1) == GAPBUF_OK); /* The gap is at 6. */
+    size_t n;
+    CHECK(gapbuf_chunk(gb, 0, &n) != NULL && n == 6);
+
+    const uint8_t *p = gapbuf_contiguous(gb, 0, 15);
+    CHECK(p != NULL && memcmp(p, "one\ntWwo\nthree\n", 15) == 0);
+    CHECK(text_is(gb, "one\ntWwo\nthree\n"));
+    CHECK(gapbuf_version(gb) == 2);
+    CHECK(gapbuf_line_count(gb) == 4 && gapbuf_line_start(gb, 2) == 9);
+
+    /* A range that the gap doesn't split stays where it is. */
+    CHECK(gapbuf_contiguous(gb, 4, 5) == gapbuf_contiguous(gb, 4, 5));
+    gapbuf_free(gb);
+}
+
+static void contiguous_moves_the_gap_the_shorter_way(void) {
+    gapbuf *gb = with_text("0123456789");
+    size_t n;
+    CHECK(gapbuf_insert(gb, 2, "x", 1) == GAPBUF_OK); /* The gap is at 3. */
+    CHECK(gapbuf_contiguous(gb, 1, 9) != NULL);
+    CHECK(gapbuf_chunk(gb, 0, &n) != NULL && n == 1);
+    CHECK(gapbuf_insert(gb, 7, "x", 1) == GAPBUF_OK); /* The gap is at 8. */
+    CHECK(gapbuf_contiguous(gb, 1, 9) != NULL);
+    CHECK(gapbuf_chunk(gb, 0, &n) != NULL && n == 10);
+    gapbuf_free(gb);
+}
+
+static void contiguous_checks_its_range(void) {
+    gapbuf *gb = gapbuf_new(NULL);
+    CHECK(gapbuf_contiguous(gb, 0, 0) != NULL);
+    CHECK(gapbuf_contiguous(gb, 0, 1) == NULL);
+    CHECK(gapbuf_insert(gb, 0, "abc", 3) == GAPBUF_OK);
+    CHECK(gapbuf_contiguous(gb, 3, 0) != NULL);
+    CHECK(gapbuf_contiguous(gb, 4, 0) == NULL);
+    CHECK(gapbuf_contiguous(gb, 1, SIZE_MAX) == NULL);
+    gapbuf_free(gb);
+}
+
 static void every_allocation_failure_is_harmless(void) {
     for (size_t fail = 1;; fail++) {
         test_heap heap = {0, 0, 0, fail};
@@ -260,6 +305,18 @@ static void graphemes_move_by_whole_cluster(void) {
     CHECK(prev("a\xC3\xA9", 2) == 1);
 }
 
+static void both_directions_agree_on_linking_characters(void) {
+    /* From the official Unicode 18 tests. The first character of each pair
+     * links to the next one, but it isn't a combining mark. Older versions of
+     * utf8proc break the pair, so this compares the 2 directions. */
+    const char *pairs[] = {"\xE1\xB3\xB5\xE0\xA4\x95",
+                           "\xF0\x91\xA8\xBA\xF0\x91\xA8\x8B"};
+    for (size_t i = 0; i < 2; i++) {
+        size_t len = strlen(pairs[i]), first = next(pairs[i], 0);
+        CHECK(prev(pairs[i], len) == (first == len ? 0 : first));
+    }
+}
+
 static void invalid_utf8_moves_one_byte(void) {
     /* The code that this library came from jumped to the end of the text. */
     const char *text = "a\xFF" "bcdef\n";
@@ -282,7 +339,7 @@ static void long_flag_runs_keep_their_pairs(void) {
 static void random_edits_match_the_model(void) {
     uint64_t x = 0x9E3779B97F4A7C15u;
     static uint8_t data[4096];
-    for (int run = 0; run < 300; run++) {
+    for (long run = 0; run < random_runs; run++) {
         for (size_t i = 0; i < sizeof data; i++) {
             x ^= x << 13;
             x ^= x >> 7;
@@ -301,7 +358,8 @@ static void random_edits_match_the_model(void) {
         fflush(stdout);                              \
     } while (0)
 
-int main(void) {
+int main(int argc, char **argv) {
+    if (argc > 1) random_runs = strtol(argv[1], NULL, 10);
     RUN(new_buffer_is_empty);
     RUN(edits_change_the_text);
     RUN(version_counts_edits_that_change_bytes);
@@ -311,11 +369,15 @@ int main(void) {
     RUN(many_newlines_can_arrive_at_once);
     RUN(any_byte_can_be_stored);
     RUN(text_can_come_from_the_buffer_itself);
+    RUN(contiguous_moves_the_gap_out_of_the_range);
+    RUN(contiguous_moves_the_gap_the_shorter_way);
+    RUN(contiguous_checks_its_range);
     RUN(every_allocation_failure_is_harmless);
     RUN(typing_allocates_rarely);
     RUN(many_lines_survive_long_gap_moves);
     RUN(multiple_cursors_edit_together);
     RUN(graphemes_move_by_whole_cluster);
+    RUN(both_directions_agree_on_linking_characters);
     RUN(invalid_utf8_moves_one_byte);
     RUN(long_flag_runs_keep_their_pairs);
     RUN(random_edits_match_the_model);

@@ -272,6 +272,15 @@ static void move_nl_gap(gapbuf *gb, size_t nl_index, size_t len) {
     }
 }
 
+static void unpoison(const gapbuf *gb) {
+    ASAN_UNPOISON_MEMORY_REGION(gb->data, gb->cap);
+}
+
+static void poison_gap(const gapbuf *gb) {
+    ASAN_POISON_MEMORY_REGION(gb->data + gb->gap_start,
+                              gb->gap_end - gb->gap_start);
+}
+
 /* Move both gaps to pos, which has nl_index newlines before it. */
 static void move_gap(gapbuf *gb, size_t pos, size_t nl_index) {
     size_t len = gapbuf_length(gb);
@@ -348,7 +357,7 @@ gapbuf_status gapbuf_replace(gapbuf *gb, size_t start, size_t old_n,
 
     /* Move the gap the shortest distance that makes it touch [start, end), and
      * then widen it over that range. */
-    ASAN_UNPOISON_MEMORY_REGION(gb->data, gb->cap);
+    unpoison(gb);
     if (end < gb->gap_start)
         move_gap(gb, end, nl_last);
     else if (start > gb->gap_start)
@@ -369,8 +378,7 @@ gapbuf_status gapbuf_replace(gapbuf *gb, size_t start, size_t old_n,
         gb->nl[gb->nl_gap_start++] = start + at;
         from = at + 1;
     }
-    ASAN_POISON_MEMORY_REGION(gb->data + gb->gap_start,
-                              gb->gap_end - gb->gap_start);
+    poison_gap(gb);
     gb->version++;
     mem_free(gb, own, own_n);
     return GAPBUF_OK;
@@ -383,4 +391,20 @@ gapbuf_status gapbuf_insert(gapbuf *gb, size_t pos, const void *text,
 
 gapbuf_status gapbuf_delete(gapbuf *gb, size_t start, size_t n) {
     return gapbuf_replace(gb, start, n, NULL, 0);
+}
+
+const uint8_t *gapbuf_contiguous(gapbuf *gb, size_t start, size_t n) {
+    size_t len = gapbuf_length(gb);
+    if (start > len || n > len - start) return NULL;
+    if (n == 0) return (const uint8_t *)"";
+    size_t end = start + n, gap = gb->gap_start;
+    if (start < gap && gap < end) {
+        size_t to = gap - start < end - gap ? start : end;
+        size_t nl_index = newlines_before(gb, to);
+        unpoison(gb);
+        move_gap(gb, to, nl_index);
+        poison_gap(gb);
+    }
+    size_t avail;
+    return gapbuf_chunk(gb, start, &avail);
 }

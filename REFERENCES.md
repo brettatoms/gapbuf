@@ -37,6 +37,14 @@ relates to.
   frequent calls between JavaScript and C++ cost more than the native code
   saved, which matters if you call gapbuf from a scripting language.
 
+- Thorsten Ball, Nathan Sobo, Antonio Scandurra, and Max Brunsfeld.
+  [Rope & SumTree](https://zed.dev/blog/zed-decoded-rope-sumtree).
+  Zed's Blog, April 23, 2024.
+
+  Explains Zed's rope, a tree of small text chunks that share nodes between
+  versions. Zed uses it mainly for snapshots and concurrent access, which a gap
+  buffer can provide only by copying the text. `bench/ropes` includes it.
+
 - Chris Wellons.
   [Gap Buffers Are Not Optimized for Multiple Cursors](https://nullprogram.com/blog/2017/09/07/).
   null program, September 7, 2017.
@@ -70,6 +78,7 @@ relates to.
   [UAX #29: Unicode Text Segmentation](https://www.unicode.org/reports/tr29/).
 
   Defines the grapheme cluster rules that `gapbuf_grapheme.c` follows.
+  `make unicode` runs the test file that Unicode publishes with it.
 
 - [utf8proc](https://github.com/JuliaStrings/utf8proc).
 

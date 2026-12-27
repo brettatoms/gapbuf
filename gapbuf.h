@@ -91,8 +91,22 @@ gapbuf_status gapbuf_copy(const gapbuf *gb, size_t start, size_t n, void *out);
  *         consume(p, n);
  *
  * Returns NULL and sets *n to 0 if pos is at or past the end of the text. The
- * pointer is valid until the next edit, even an edit that fails. */
+ * pointer is valid until the next edit, even an edit that fails, or until the
+ * next call to gapbuf_contiguous. */
 const uint8_t *gapbuf_chunk(const gapbuf *gb, size_t pos, size_t *n);
+
+/* Return a pointer to the n bytes at start, all in one piece. Use this for a
+ * library that can't read text in chunks, such as many regex libraries.
+ *
+ * If the gap is inside the range, this moves it to the nearer end of the range.
+ * That doesn't change the text, the version, or any position, and it can't run
+ * out of memory. But it isn't safe while another thread uses the buffer, and it
+ * makes earlier pointers into the buffer invalid.
+ *
+ * Returns NULL if the range is out of bounds. If n is 0, the pointer isn't
+ * NULL, but there's nothing to read there. The text has no NUL terminator. The
+ * pointer is valid until the next edit or call to gapbuf_contiguous. */
+const uint8_t *gapbuf_contiguous(gapbuf *gb, size_t start, size_t n);
 
 /* --- Lines --- */
 

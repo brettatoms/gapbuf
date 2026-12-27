@@ -50,11 +50,12 @@ int main(void) {
   memory runs out.
 - An out-of-range position returns an error. It never reads or writes out of
   bounds.
-- A pointer from `gapbuf_chunk` is valid only until the next edit.
+- A pointer from `gapbuf_chunk` or `gapbuf_contiguous` is valid only until the
+  next edit or call to `gapbuf_contiguous`.
 - The buffer doesn't return memory to the system when text is deleted. Freeing
   the buffer returns all of it.
 - There's no locking. Any number of threads can read at the same time, but an
-  edit needs exclusive access.
+  edit or a call to `gapbuf_contiguous` needs exclusive access.
 - Undo, markers, and change notifications are up to your editor.
 
 ## Performance
@@ -65,6 +66,7 @@ int main(void) {
 | Edit elsewhere | The same, plus the distance that the gap moves |
 | `gapbuf_line_start`, `gapbuf_line_end`, `gapbuf_byte_at`, `gapbuf_chunk` | Constant |
 | `gapbuf_line_at` | A binary search over the lines |
+| `gapbuf_contiguous` | Constant if the gap is outside the range. Otherwise, the distance from the gap to the nearer end of the range |
 | `gapbuf_next_grapheme`, `gapbuf_prev_grapheme` | The length of the cluster, or of the whole run for a run of flag emoji |
 
 The first insert into an empty buffer reserves about 6% of spare room. When the
@@ -86,13 +88,40 @@ many-cursor results from `make bench` show both effects.
 
 ### Comparison with ropes
 
-[bench/ropes](bench/ropes/README.md) compares gapbuf with crop, jumprope, ropey,
-and another gap buffer.
+The following table compares gapbuf with three Rust ropes. Lower is better, and
+the best result in each row is bold.
+
+| Benchmark | gapbuf | crop 0.4.3 | ropey 2.0.0-beta.1 | Zed's rope |
+|---|---|---|---|---|
+| Replay a long editing session (automerge-paper) | **6.5 ms** | 8.4 ms | 12 ms | 1,580 ms |
+| Replay a short editing session (friendsforever_flat) | 0.148 ms | **0.113 ms** | 0.184 ms | 15.6 ms |
+| 100 cursors, 100 bytes apart | **30 µs** | 45 µs | 40 µs | 452 µs |
+| 100 cursors, 6,000 bytes apart | 226 µs | **45 µs** | 54 µs | 3,330 µs |
+| Load 256 MB | **11 ms** | 21 ms | 40 ms | 55 ms |
+| Copy out 256 MB | **6.3 ms** | 23 ms | 28 ms | 48 ms |
+| Regex search, 256 MB | **6.4 ms** | 90 ms | 67 ms | 55 ms |
+| Snapshot, 256 MB | 6.3 ms | **4 ns** | **4 ns** | **4 ns** |
+| Memory overhead after edits | **36%** | 71% | 81% | 352% |
+
+Measured on December 27, 2026, on an Apple M3. In the cursor rows, each cursor
+types 10 characters. [bench/ropes](bench/ropes/README.md) has the complete
+results, which also cover jumprope, ropey 1, and another gap buffer. It explains
+how to read the numbers and how to repeat the benchmark.
+
+In short, gapbuf edits, loads, and searches quickly, but it can't take cheap
+snapshots. If your editor needs an unchanging copy of a large file after every
+keystroke, for example to parse it on another thread, consider a rope.
 
 ## References
 
 [REFERENCES.md](REFERENCES.md) lists the papers, articles, and source code that
 relate to the design.
+
+## License
+
+gapbuf is available under the [MIT license](LICENSE). `bench/ropes` contains
+code from another project. For its license, see
+[bench/ropes](bench/ropes/README.md#license).
 
 ## Development
 
@@ -100,6 +129,12 @@ To run the tests, the sanitizers, the C++ check, and the static analyzer, run
 `make check`. To fuzz for 60 seconds, run `make fuzz`. To run the benchmarks,
 run `make bench`. All of these need `utf8proc` and `pkg-config`. Fuzzing needs a
 version of Clang that includes libFuzzer, which Apple's version doesn't.
+
+On Linux, you can also run `make valgrind`. GitHub Actions runs all of these
+except the benchmarks on every push to `master` and every pull request.
+
+To run Unicode's own grapheme cluster tests, run `make unicode`. The first run
+downloads the test file.
 
 The fuzzer and the random test share `test/model.h`, which compares every query
 with a plain byte array after each edit.

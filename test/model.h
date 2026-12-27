@@ -196,6 +196,7 @@ static const char *const fragments[] = {
     "\xE2\x80\x8D",             /* zero width joiner */
     "\xE1\x84\x80", "\xE1\x85\xA1", "\xE1\x86\xA8", /* Hangul L, V, T */
     "\xE0\xA4\x95", "\xE0\xA5\x8D", "\xE0\xA4\xBE", /* Devanagari */
+    "\xE1\xB3\xB5",             /* linking character that isn't a mark */
     "\xD8\x80",                 /* prepended mark */
     "\xFF", "\x80", "\xE2\x82", "\xF0\x9F", "\xC0\xAF", "\xED\xA0\x80",
 };
@@ -271,6 +272,12 @@ static void model_run(const uint8_t *data, size_t size) {
             REQUIRE(gapbuf_delete(gb, start, SIZE_MAX) == GAPBUF_EINVAL);
             REQUIRE(gapbuf_delete(gb, SIZE_MAX, 1) == GAPBUF_EINVAL);
             REQUIRE(gapbuf_copy(gb, start, SIZE_MAX, text) == GAPBUF_EINVAL);
+            break;
+        }
+        case 5: { /* Read a range in one piece. */
+            size_t count = take(&in, 2) % (m.len - start + 1);
+            const uint8_t *p = gapbuf_contiguous(gb, start, count);
+            REQUIRE(p != NULL && memcmp(p, m.text + start, count) == 0);
             break;
         }
         default:
