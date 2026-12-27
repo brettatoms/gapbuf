@@ -1,0 +1,77 @@
+# References
+
+Sources for the design of gapbuf, with the part of the library that each one
+relates to.
+
+## Text storage
+
+- Charles Crowley.
+  [Data Structures for Text Sequences](https://www.cs.unm.edu/~crowley/papers/sds.pdf).
+  University of New Mexico, June 10, 1998.
+
+  Compares arrays, gap buffers, linked lists, line spans, fixed-size buffers,
+  and piece tables. Of the basic structures, it finds that only the gap buffer
+  is a serious option for a general-purpose editor, but it recommends the piece
+  table overall. It also suggests that callers ask for the longest contiguous
+  span at a position instead of one item at a time. `gapbuf_chunk` works that
+  way.
+
+- Troy Hinckley.
+  [Text showdown: Gap Buffers vs Ropes](https://coredumped.dev/2023/08/09/text-showdown-gap-buffers-vs-ropes/).
+  Core Dumped, August 9, 2023.
+
+  Benchmarks a gap buffer against three Rust ropes. The gap buffer does well for
+  local edits, memory use, and search. With 100 cursors, two of the ropes become
+  faster when the cursors are more than about 1K apart. The sweep in
+  `bench/bench.c`, which reverses the cursor order on every other keystroke,
+  comes from this article. `bench/ropes` repeats its benchmarks with gapbuf
+  added.
+
+- Peng Lyu.
+  [Text Buffer Reimplementation](https://code.visualstudio.com/blogs/2018/03/23/text-buffer-reimplementation).
+  Visual Studio Code blog, March 23, 2018.
+
+  Explains why VS Code moved from an array of lines to a piece tree. Reading a
+  line turned out to be the hottest operation, not editing. In gapbuf, finding
+  the start and end of a line takes constant time. The article also reports that
+  frequent calls between JavaScript and C++ cost more than the native code
+  saved, which matters if you call gapbuf from a scripting language.
+
+- Chris Wellons.
+  [Gap Buffers Are Not Optimized for Multiple Cursors](https://nullprogram.com/blog/2017/09/07/).
+  null program, September 7, 2017.
+
+  Explains how each keystroke with multiple cursors moves the gap to every
+  cursor in turn. The many-cursor benchmark in `bench/bench.c` measures this
+  case.
+
+## Line index
+
+- Neil Hodgson.
+  [Partitioning.h](https://github.com/mirror/scintilla/blob/master/src/Partitioning.h) and
+  [SplitVector.h](https://github.com/mirror/scintilla/blob/master/src/SplitVector.h).
+  Scintilla source code.
+
+  Prior art for keeping line positions in a gap buffer of their own. Scintilla
+  postpones position updates by recording 1 pending offset. gapbuf stores the
+  entries after the gap as distances from the end of the text instead, so there's
+  no pending state.
+
+- Peter M. Fenwick.
+  [A new data structure for cumulative frequency tables](https://doi.org/10.1002/spe.4380240306).
+  Software: Practice and Experience, volume 24, issue 3, pages 327-336,
+  March 1994.
+
+  The tree that the original jax line index used. gapbuf doesn't use it.
+
+## Unicode
+
+- Unicode Consortium.
+  [UAX #29: Unicode Text Segmentation](https://www.unicode.org/reports/tr29/).
+
+  Defines the grapheme cluster rules that `gapbuf_grapheme.c` follows.
+
+- [utf8proc](https://github.com/JuliaStrings/utf8proc).
+
+  Supplies UTF-8 decoding and the grapheme break rules. The utf8proc version
+  that you build with determines the Unicode version.
