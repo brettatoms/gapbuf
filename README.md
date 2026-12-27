@@ -1,8 +1,9 @@
 # gapbuf
 
-A gap buffer for text editors, written in C11. It stores text as bytes, keeps
-an index of lines up to date with every edit, and can move by user-perceived
-character (grapheme cluster).
+A *fast* gap buffer for text editors, written in C11. It stores text as bytes,
+keeps an index of lines up to date with every edit, and can move by
+user-perceived character (grapheme cluster). See how it
+[compares with other editors and libraries](#comparison-with-other-editors-and-libraries).
 
 ## Add gapbuf to a project
 
@@ -101,13 +102,6 @@ To change the limit, call `gapbuf_new_with_gaps`:
 - For more than 32 cursors that are far apart, raise the limit to at least the
   number of cursors. Beyond the limit, a gap has to travel between cursors.
 - To keep the text in at most 2 pieces, set the limit to 1.
-
-### Multiple cursors
-
-Make one edit for each cursor. Remember that each edit shifts the cursors after
-it. If you have more cursors than gaps, reverse the order in which you visit
-them on every other keystroke, so that the gap doesn't return to the first
-cursor each time.
 
 ### Comparison with other editors and libraries
 
