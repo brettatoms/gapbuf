@@ -14,7 +14,9 @@ relates to.
   is a serious option for a general-purpose editor, but it recommends the piece
   table overall. It also suggests that callers ask for the longest contiguous
   span at a position instead of one item at a time. `gapbuf_chunk` works that
-  way.
+  way. The paper mentions a buffer with 2 gaps, but doesn't see an advantage in
+  it. gapbuf uses more than one gap because it helps with edits that alternate
+  between places.
 
 - Troy Hinckley.
   [Text showdown: Gap Buffers vs Ropes](https://coredumped.dev/2023/08/09/text-showdown-gap-buffers-vs-ropes/).
@@ -24,7 +26,7 @@ relates to.
   local edits, memory use, and search. With 100 cursors, two of the ropes become
   faster when the cursors are more than about 1K apart. The sweep in
   `bench/bench.c`, which reverses the cursor order on every other keystroke,
-  comes from this article. `bench/ropes` repeats its benchmarks with gapbuf
+  comes from this article. `bench/compare` repeats its benchmarks with gapbuf
   added.
 
 - Peng Lyu.
@@ -43,7 +45,14 @@ relates to.
 
   Explains Zed's rope, a tree of small text chunks that share nodes between
   versions. Zed uses it mainly for snapshots and concurrent access, which a gap
-  buffer can provide only by copying the text. `bench/ropes` includes it.
+  buffer can provide only by copying the text. `bench/compare` includes it.
+
+- GNU Emacs 31.1.
+  [src/insdel.c](https://github.com/emacs-mirror/emacs/blob/emacs-31.1/src/insdel.c).
+
+  The gap buffer in Emacs. It has one gap and no line index. A comment there
+  explains why the storage grows in proportion to the size of the text, with
+  measurements for different steps. `bench/compare` measures these functions.
 
 - Chris Wellons.
   [Gap Buffers Are Not Optimized for Multiple Cursors](https://nullprogram.com/blog/2017/09/07/).

@@ -17,6 +17,8 @@ WARN := -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion \
 	-Wmissing-prototypes -Wvla -Wundef
 SAN := -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all \
 	-fno-omit-frame-pointer
+# Gaps are left behind all the time with these settings, and they fill up fast.
+SMALL := -DFAR=8 -DCRUMB=2 -DNL_CRUMB=1
 
 # -isystem keeps utf8proc's header out of our warnings.
 UTF8PROC_CFLAGS := $(patsubst -I%,-isystem %,$(shell pkg-config --cflags libutf8proc))
@@ -52,6 +54,9 @@ $(B)/test: $(TEST) $(HDR) test/model.h | $(B)
 $(B)/test-san: $(TEST) $(HDR) test/model.h | $(B)
 	$(CC) $(STD) $(WARN) -Werror $(SAN) $(UTF8PROC_CFLAGS) $(TEST) $(UTF8PROC_LIBS) -o $@
 
+$(B)/test-san-small: $(TEST) $(HDR) test/model.h | $(B)
+	$(CC) $(STD) $(WARN) -Werror $(SAN) $(SMALL) $(UTF8PROC_CFLAGS) $(TEST) $(UTF8PROC_LIBS) -o $@
+
 $(B)/test-cpp: test/test_cpp.cc all
 	$(CXX) $(CXXFLAGS) -Wall -Wextra -Werror $< $(B)/libgapbuf_grapheme.a $(B)/libgapbuf.a $(UTF8PROC_LIBS) -o $@
 
@@ -59,7 +64,10 @@ $(B)/test-unicode: test/test_unicode.c $(LIB) $(HDR) | $(B)
 	$(CC) $(STD) $(WARN) -Werror $(SAN) $(UTF8PROC_CFLAGS) test/test_unicode.c $(LIB) $(UTF8PROC_LIBS) -o $@
 
 $(B)/fuzz: fuzz/fuzz_gapbuf.c $(LIB) $(HDR) test/model.h | $(B)
-	$(FUZZ_CC) $(STD) $(SAN) -fsanitize=fuzzer $(UTF8PROC_CFLAGS) fuzz/fuzz_gapbuf.c $(LIB) $(UTF8PROC_LIBS) -o $@
+	$(FUZZ_CC) $(STD) $(SAN) $(SMALL) -fsanitize=fuzzer $(UTF8PROC_CFLAGS) fuzz/fuzz_gapbuf.c $(LIB) $(UTF8PROC_LIBS) -o $@
+
+$(B)/replay: bench/replay.c gapbuf.c gapbuf.h | $(B)
+	$(CC) $(STD) $(WARN) $(CFLAGS) bench/replay.c gapbuf.c -o $@
 
 $(B)/bench: bench/bench.c $(LIB) $(HDR) | $(B)
 	$(CC) $(STD) $(WARN) $(CFLAGS) $(UTF8PROC_CFLAGS) bench/bench.c $(LIB) $(UTF8PROC_LIBS) -o $@
@@ -67,8 +75,9 @@ $(B)/bench: bench/bench.c $(LIB) $(HDR) | $(B)
 test: $(B)/test
 	./$<
 
-sanitize: $(B)/test-san
-	./$<
+sanitize: $(B)/test-san $(B)/test-san-small
+	./$(B)/test-san
+	./$(B)/test-san-small
 
 valgrind: $(B)/test
 	valgrind --quiet --error-exitcode=1 --leak-check=full \

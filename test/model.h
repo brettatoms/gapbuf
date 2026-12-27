@@ -84,7 +84,7 @@ static uint8_t *exact_copy(const uint8_t *src, size_t n) {
     return p;
 }
 
-static void check_text(const gapbuf *gb, const model *m) {
+static void check_text(const gapbuf *gb, const model *m, size_t max_gaps) {
     size_t len = m->len;
     REQUIRE(gapbuf_length(gb) == len);
     REQUIRE(gapbuf_version(gb) == m->version);
@@ -105,7 +105,7 @@ static void check_text(const gapbuf *gb, const model *m) {
         REQUIRE(memcmp(p, m->text + pos, n) == 0);
         chunks++;
     }
-    REQUIRE(n == 0 && pos == len && chunks <= 2);
+    REQUIRE(n == 0 && pos == len && chunks <= max_gaps + 1);
 
     for (pos = 0; pos < len; pos++)
         REQUIRE(gapbuf_byte_at(gb, pos) == m->text[pos]);
@@ -229,12 +229,15 @@ static size_t take_text(input *in, uint8_t *out, size_t max) {
 static void model_run(const uint8_t *data, size_t size) {
     test_heap heap = {0, 0, 0, 0};
     gapbuf_allocator a = heap_allocator(&heap);
-    gapbuf *gb = gapbuf_new(&a);
+    input in = {data, size};
+    /* Few gaps reach the limit often. */
+    static const size_t limits[] = {1, 2, 3, 4, 6, 8, 16, GAPBUF_DEFAULT_GAPS};
+    size_t max_gaps = limits[take(&in, 1) % 8];
+    gapbuf *gb = gapbuf_new_with_gaps(&a, max_gaps);
     REQUIRE(gb != NULL);
     static model m;
     m.len = 0;
     m.version = 0;
-    input in = {data, size};
     size_t cursor = 0;
 
     while (in.n > 0) {
@@ -297,8 +300,9 @@ static void model_run(const uint8_t *data, size_t size) {
             heap.fail_in = 0;
             if (s == GAPBUF_OK) goto applied;
             REQUIRE(s == GAPBUF_ENOMEM);
-            REQUIRE(heap.live_blocks == blocks);
-            check_text(gb, &m);
+            /* The edit might have added storage before it failed. */
+            REQUIRE(heap.live_blocks <= blocks + 1);
+            check_text(gb, &m, max_gaps);
             check_lines(gb, &m);
             if (owned == NULL) src = expected; /* The chunk is stale now. */
         }
@@ -308,7 +312,7 @@ static void model_run(const uint8_t *data, size_t size) {
         cursor = start + n;
         free(expected);
         free(owned);
-        check_text(gb, &m);
+        check_text(gb, &m, max_gaps);
         check_lines(gb, &m);
         if ((op & 0x30) == 0) check_graphemes(gb, &m);
     }

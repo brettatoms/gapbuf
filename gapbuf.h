@@ -47,6 +47,14 @@ typedef struct gapbuf_allocator {
  * struct is copied. Returns NULL if the allocation fails. */
 gapbuf *gapbuf_new(const gapbuf_allocator *allocator);
 
+/* The same, with a limit on the number of gaps in the storage. More gaps make
+ * edits faster when they alternate between distant places, such as multiple
+ * cursors. Fewer gaps keep the text in fewer pieces. The limit is adjusted to
+ * the range from 1 to 4096. gapbuf_new uses GAPBUF_DEFAULT_GAPS. */
+#define GAPBUF_DEFAULT_GAPS 32
+gapbuf *gapbuf_new_with_gaps(const gapbuf_allocator *allocator,
+                             size_t max_gaps);
+
 void gapbuf_free(gapbuf *gb);
 
 /* --- Edits ---
@@ -82,8 +90,8 @@ int gapbuf_byte_at(const gapbuf *gb, size_t pos);
 gapbuf_status gapbuf_copy(const gapbuf *gb, size_t start, size_t n, void *out);
 
 /* Return a pointer to the text at pos without copying, and set *n to the
- * number of bytes that are readable there. Text is stored in at most 2 chunks,
- * so this loop visits all of it:
+ * number of bytes that are readable there. The number of chunks is at most 1
+ * more than the limit on gaps. This loop visits all the text:
  *
  *     size_t n;
  *     const uint8_t *p;
@@ -98,10 +106,10 @@ const uint8_t *gapbuf_chunk(const gapbuf *gb, size_t pos, size_t *n);
 /* Return a pointer to the n bytes at start, all in one piece. Use this for a
  * library that can't read text in chunks, such as many regex libraries.
  *
- * If the gap is inside the range, this moves it to the nearer end of the range.
- * That doesn't change the text, the version, or any position, and it can't run
- * out of memory. But it isn't safe while another thread uses the buffer, and it
- * makes earlier pointers into the buffer invalid.
+ * If there are gaps inside the range, this moves them out of it. That doesn't
+ * change the text, the version, or any position, and it can't run out of
+ * memory. But it isn't safe while another thread uses the buffer, and it makes
+ * earlier pointers into the buffer invalid.
  *
  * Returns NULL if the range is out of bounds. If n is 0, the pointer isn't
  * NULL, but there's nothing to read there. The text has no NUL terminator. The

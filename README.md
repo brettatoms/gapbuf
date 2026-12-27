@@ -62,55 +62,100 @@ int main(void) {
 
 | Operation | Cost |
 |---|---|
-| Edit at the gap | The number of bytes inserted, plus a binary search for a deletion |
-| Edit elsewhere | The same, plus the distance that the gap moves |
-| `gapbuf_line_start`, `gapbuf_line_end`, `gapbuf_byte_at`, `gapbuf_chunk` | Constant |
+| Edit at a gap | The number of bytes inserted, plus a binary search for most deletions |
+| Edit elsewhere | The same, plus the distance to the nearest gap |
+| `gapbuf_line_start`, `gapbuf_line_end`, `gapbuf_byte_at`, `gapbuf_chunk` | A binary search over the gaps |
 | `gapbuf_line_at` | A binary search over the lines |
-| `gapbuf_contiguous` | Constant if the gap is outside the range. Otherwise, the distance from the gap to the nearer end of the range |
+| `gapbuf_contiguous` | Constant if there's no gap inside the range. Otherwise, at most the length of the range |
 | `gapbuf_next_grapheme`, `gapbuf_prev_grapheme` | The length of the cluster, or of the whole run for a run of flag emoji |
 
 The first insert into an empty buffer reserves about 6% of spare room. When the
-text outgrows its storage, one edit copies all of it to storage that's about 1.5
-times as large. The line index uses 8 bytes for each line on a 64-bit system,
+spare room runs out, one edit copies all the text to storage that's about 1/8
+larger. The line index uses 8 bytes for each line on a 64-bit system,
 plus room to grow.
 
-Edits that jump between random places in a large file are the weak spot of any
-gap buffer, because each jump moves the text in between.
+### More than one gap
+
+A classic gap buffer has one gap, which has to move to each edit. That's slow
+when edits alternate between distant places. In gapbuf, a gap that moves more
+than 4,096 bytes leaves a gap of 64 bytes at its old place, and an edit uses the
+nearest gap. The next edit at the old place then moves almost nothing.
+
+This helps most with code and markup, where one action often changes several
+places. The following table shows the average time for each edit with a limit of
+1 gap and with the default limit of 32:
+
+| Session | 1 gap | 32 gaps |
+|---|---|---|
+| C: comment out blocks, add includes, rename symbols | 107 ns | **37 ns** |
+| Lisp: wrap and reindent forms, rename symbols | 77 ns | **30 ns** |
+| HTML: rename paired tags, rename symbols | 178 ns | **45 ns** |
+| Markdown: align tables, add reference links | 39 ns | **29 ns** |
+
+The files have 60 KB to 144 KB of text. In these sessions, 8 gaps are almost as
+good as 32, and more than 32 don't help. To try your own files, generate sessions
+with `bench/sessions.py` and replay them with `bench/replay.c`.
+
+To change the limit, call `gapbuf_new_with_gaps`:
+
+- For more than 32 cursors that are far apart, raise the limit to at least the
+  number of cursors. Beyond the limit, a gap has to travel between cursors.
+- To keep the text in at most 2 pieces, set the limit to 1.
 
 ### Multiple cursors
 
-Make one edit for each cursor. To save time, reverse the order in which you
-visit the cursors on every other keystroke, so that the gap doesn't return to
-the first cursor each time. Remember that each edit shifts the cursors after it.
+Make one edit for each cursor. Remember that each edit shifts the cursors after
+it. If you have more cursors than gaps, reverse the order in which you visit
+them on every other keystroke, so that the gap doesn't return to the first
+cursor each time.
 
-The number of cursors matters less than the distance between them. The
-many-cursor results from `make bench` show both effects.
+### Comparison with other editors and libraries
 
-### Comparison with ropes
+The following table compares gapbuf with other data structures for text, using
+tasks that an editor does. The file is a C source file from Emacs with 40,000
+lines (1.3 MB). Lower is better, and the best result in each row is bold.
 
-The following table compares gapbuf with three Rust ropes. Lower is better, and
-the best result in each row is bold.
+| Task | gapbuf | Emacs 31.1 | text-buffer | crop | ropey 2 | Zed |
+|---|---|---|---|---|---|---|
+| Structure | Gaps | Gap | Gap | Rope | Rope | Rope |
+| Type 100 characters, and redraw 50 lines after each | **12 µs** | 36 µs | 40 µs | 20 µs | 24 µs | 966 µs |
+| Type 100 characters, and get the line and column | **6 µs** | 14,800 µs | 14,800 µs | 7 µs | 9 µs | 943 µs |
+| Type 100 characters, and take a snapshot after each | 1,950 µs | 1,960 µs | 2,890 µs | **18 µs** | 24 µs | 937 µs |
+| Type 100 characters while output arrives at the end | 38 µs | 2,080 µs | 3,140 µs | **8 µs** | 11 µs | 1,330 µs |
+| Go to 100 lines, and show each one | **10 µs** | 10,400 µs | 10,400 µs | 20 µs | 22 µs | 30 µs |
+| Page through the whole file | **66 µs** | 303 µs | 313 µs | 139 µs | 154 µs | 223 µs |
+| Find 3,240 matches | **55 µs** | **55 µs** | **54 µs** | 86 µs | 88 µs | 399 µs |
+| Replace 3,240 matches | 208 µs | **87 µs** | 330 µs | 453 µs | 610 µs | 37,600 µs |
+| Indent 1,000 lines | 54 µs | **28 µs** | 71 µs | 93 µs | 107 µs | 11,100 µs |
+| Move a line down 100 times | **10 µs** | **10 µs** | 19 µs | 31 µs | 43 µs | 2,090 µs |
+| Paste 3,000 lines, undo, and redo | 38 µs | 24 µs | 28 µs | **12 µs** | 45 µs | 133 µs |
+| Open the file | 85 µs | **19 µs** | 35 µs | 69 µs | 138 µs | 320 µs |
+| Memory overhead after edits | 35% | **2%** | 3% | 71% | 81% | 352% |
 
-| Benchmark | gapbuf | crop 0.4.3 | ropey 2.0.0-beta.1 | Zed's rope |
-|---|---|---|---|---|
-| Replay a long editing session (automerge-paper) | **6.5 ms** | 8.4 ms | 12 ms | 1,580 ms |
-| Replay a short editing session (friendsforever_flat) | 0.148 ms | **0.113 ms** | 0.184 ms | 15.6 ms |
-| 100 cursors, 100 bytes apart | **30 µs** | 45 µs | 40 µs | 452 µs |
-| 100 cursors, 6,000 bytes apart | 226 µs | **45 µs** | 54 µs | 3,330 µs |
-| Load 256 MB | **11 ms** | 21 ms | 40 ms | 55 ms |
-| Copy out 256 MB | **6.3 ms** | 23 ms | 28 ms | 48 ms |
-| Regex search, 256 MB | **6.4 ms** | 90 ms | 67 ms | 55 ms |
-| Snapshot, 256 MB | 6.3 ms | **4 ns** | **4 ns** | **4 ns** |
-| Memory overhead after edits | **36%** | 71% | 81% | 352% |
+Measured on December 27, 2026, on an Apple M3. To read these numbers correctly,
+note the following:
 
-Measured on December 27, 2026, on an Apple M3. In the cursor rows, each cursor
-types 10 characters. [bench/ropes](bench/ropes/README.md) has the complete
-results, which also cover jumprope, ropey 1, and another gap buffer. It explains
-how to read the numbers and how to repeat the benchmark.
+- The Emacs column measures only the gap functions from Emacs. It and text-buffer
+  can't look up lines, so the benchmark counts newlines from the start of the
+  file. The real Emacs avoids some of that work by remembering earlier results.
+- Zed's editor applies all the edits of one command together, which is faster than
+  the separate edits in this benchmark.
+- A person can't notice most of these differences. A screen that refreshes 60
+  times a second has 16,000 µs for each frame.
 
-In short, gapbuf edits, loads, and searches quickly, but it can't take cheap
-snapshots. If your editor needs an unchanging copy of a large file after every
-keystroke, for example to parse it on another thread, consider a rope.
+[bench/compare](bench/compare/README.md) has more results, including recorded
+editing sessions, multiple cursors, and very large files. It also shows how to
+repeat the benchmark.
+
+To choose a data structure, consider the following:
+
+- **gapbuf** suits editors that look up lines and redraw after every keystroke,
+  and that edit code and markup.
+- **A gap buffer without a line index**, like the one in Emacs, uses less memory
+  and loads faster. Finding a line then means scanning the text.
+- **A rope** suits editors that need cheap snapshots, for example to parse a large
+  file on another thread after every keystroke, or many cursors that are far
+  apart.
 
 ## References
 
@@ -119,9 +164,9 @@ relate to the design.
 
 ## License
 
-gapbuf is available under the [MIT license](LICENSE). `bench/ropes` contains
-code from another project. For its license, see
-[bench/ropes](bench/ropes/README.md#license).
+gapbuf is available under the [MIT license](LICENSE). `bench/compare` contains
+code from other projects. For their licenses, see
+[bench/compare](bench/compare/README.md#licenses).
 
 ## Development
 

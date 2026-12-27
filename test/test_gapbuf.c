@@ -126,6 +126,26 @@ static void many_newlines_can_arrive_at_once(void) {
     }
 }
 
+static void newlines_are_found_at_every_offset(void) {
+    /* Large inserts look for newlines in blocks of 64 bytes. */
+    enum { SIZE = 200 };
+    for (size_t n = 60; n <= SIZE; n += 5) {
+        for (size_t at = 0; at < n; at++) {
+            uint8_t text[SIZE];
+            memset(text, '\n' + 0x80, n); /* Differs from '\n' in 1 bit. */
+            text[at] = text[n - 1] = '\n';
+            uint8_t *exact = exact_copy(text, n);
+            gapbuf *gb = gapbuf_new(NULL);
+            CHECK(gapbuf_insert(gb, 0, exact, n) == GAPBUF_OK);
+            CHECK(gapbuf_line_count(gb) == (at == n - 1 ? 2u : 3u));
+            CHECK(gapbuf_line_end(gb, 0) == at);
+            CHECK(gapbuf_line_end(gb, 1) == (at == n - 1 ? n : n - 1));
+            gapbuf_free(gb);
+            free(exact);
+        }
+    }
+}
+
 static void any_byte_can_be_stored(void) {
     gapbuf *gb = gapbuf_new(NULL);
     CHECK(gapbuf_insert(gb, 0, "a\0\xFF", 3) == GAPBUF_OK);
@@ -170,8 +190,9 @@ static void contiguous_moves_the_gap_out_of_the_range(void) {
     gapbuf_free(gb);
 }
 
-static void contiguous_moves_the_gap_the_shorter_way(void) {
-    gapbuf *gb = with_text("0123456789");
+static void contiguous_moves_a_single_gap_the_shorter_way(void) {
+    gapbuf *gb = gapbuf_new_with_gaps(NULL, 1);
+    CHECK(gapbuf_insert(gb, 0, "0123456789", 10) == GAPBUF_OK);
     size_t n;
     CHECK(gapbuf_insert(gb, 2, "x", 1) == GAPBUF_OK); /* The gap is at 3. */
     CHECK(gapbuf_contiguous(gb, 1, 9) != NULL);
@@ -180,6 +201,96 @@ static void contiguous_moves_the_gap_the_shorter_way(void) {
     CHECK(gapbuf_contiguous(gb, 1, 9) != NULL);
     CHECK(gapbuf_chunk(gb, 0, &n) != NULL && n == 10);
     gapbuf_free(gb);
+}
+
+static size_t count_chunks(const gapbuf *gb) {
+    size_t n, chunks = 0;
+    for (size_t pos = 0; gapbuf_chunk(gb, pos, &n) != NULL; pos += n) chunks++;
+    return chunks;
+}
+
+static void distant_edits_leave_gaps_behind(void) {
+    enum { SIZE = 100000, PLACES = 5 };
+    static char text[SIZE];
+    memset(text, 'a', SIZE);
+    static const size_t limits[] = {0, 1, 3, GAPBUF_DEFAULT_GAPS, SIZE_MAX};
+    for (size_t k = 0; k < 5; k++) {
+        gapbuf *gb = gapbuf_new_with_gaps(NULL, limits[k]);
+        CHECK(gb != NULL);
+        if (gb == NULL) return;
+        CHECK(gapbuf_insert(gb, 0, text, SIZE) == GAPBUF_OK);
+        /* Type at 5 places in turn, 20,000 bytes apart. */
+        for (size_t key = 0; key < 200; key++)
+            for (size_t i = 0; i < PLACES; i++)
+                CHECK(gapbuf_insert(gb, i * (20000 + key + 1) + 100 + key,
+                                    key % 10 == 9 ? "\n" : "b", 1) == GAPBUF_OK);
+        size_t limit = limits[k] == 0 ? 1 : limits[k];
+        CHECK(count_chunks(gb) == (limit < PLACES ? limit : PLACES) + 1);
+        CHECK(gapbuf_line_count(gb) == 20 * PLACES + 1);
+        for (size_t i = 0; i < PLACES; i++) {
+            size_t at = i * 20200 + 100;
+            CHECK(gapbuf_byte_at(gb, at - 1) == 'a');
+            CHECK(gapbuf_byte_at(gb, at) == 'b');
+            CHECK(gapbuf_line_end(gb, 20 * i) == at + 9);
+            CHECK(gapbuf_byte_at(gb, at + 199) == '\n');
+            CHECK(gapbuf_byte_at(gb, at + 200) == 'a');
+        }
+        /* One piece again. */
+        const uint8_t *p = gapbuf_contiguous(gb, 0, gapbuf_length(gb));
+        CHECK(p != NULL && p[SIZE + 200 * PLACES - 1] == 'a');
+        CHECK(count_chunks(gb) == 1);
+        gapbuf_free(gb);
+    }
+}
+
+static void gaps_share_their_room(void) {
+    /* Type much more at each place than the gaps that are left behind can hold,
+     * and check that this rarely allocates. */
+    test_heap heap = {0, 0, 0, 0};
+    gapbuf_allocator a = heap_allocator(&heap);
+    gapbuf *gb = gapbuf_new(&a);
+    static char text[50000];
+    memset(text, 'a', sizeof text);
+    CHECK(gapbuf_insert(gb, 0, text, sizeof text) == GAPBUF_OK);
+    size_t left = 1000, right = 40000;
+    for (size_t i = 0; i < 20000; i++) {
+        CHECK(gapbuf_insert(gb, left++, "\n", 1) == GAPBUF_OK);
+        CHECK(gapbuf_insert(gb, ++right, "b", 1) == GAPBUF_OK);
+        right++;
+    }
+    CHECK(gapbuf_length(gb) == 90000 && gapbuf_line_count(gb) == 20001);
+    CHECK(gapbuf_line_end(gb, 19999) == 20999);
+    CHECK(gapbuf_byte_at(gb, 21000) == 'a');
+    CHECK(heap.calls < 60);
+    gapbuf_free(gb);
+    CHECK(heap.live_blocks == 0 && heap.live_bytes == 0);
+}
+
+static void replacing_across_gaps_finds_enough_room(void) {
+    /* The range contains a small gap and then the largest gap. The sizes include
+     * some that are slightly too large for the 2 gaps together. */
+    enum { SIZE = 12000 };
+    static char text[SIZE], out[SIZE];
+    memset(text, 'a', SIZE);
+    for (size_t n = 1; n <= SIZE; n += 7) {
+        gapbuf *gb = gapbuf_new(NULL);
+        CHECK(gapbuf_insert(gb, 0, text, SIZE) == GAPBUF_OK);
+        CHECK(gapbuf_insert(gb, SIZE, "\n", 1) == GAPBUF_OK);
+        CHECK(gapbuf_insert(gb, 9000, "b", 1) == GAPBUF_OK);
+        CHECK(gapbuf_insert(gb, 3000, "b", 1) == GAPBUF_OK);
+        CHECK(gapbuf_insert(gb, 5000, "b", 1) == GAPBUF_OK);
+        memset(out, 'c', n);
+        for (size_t i = 0; i < n; i += 3) out[i] = '\n';
+        CHECK(gapbuf_replace(gb, 2990, 2020, out, n) == GAPBUF_OK);
+        CHECK(gapbuf_length(gb) == SIZE + 4 - 2020 + n);
+        CHECK(gapbuf_line_count(gb) == 2 + (n + 2) / 3);
+        const uint8_t *p = gapbuf_contiguous(gb, 2990, n);
+        CHECK(p != NULL && memcmp(p, out, n) == 0);
+        CHECK(gapbuf_byte_at(gb, 2989) == 'a');
+        CHECK(gapbuf_byte_at(gb, 2990 + n) == 'a');
+        CHECK(gapbuf_byte_at(gb, 9002 - 2020 + n) == 'b');
+        gapbuf_free(gb);
+    }
 }
 
 static void contiguous_checks_its_range(void) {
@@ -231,7 +342,7 @@ static void typing_allocates_rarely(void) {
     for (size_t i = 0; i < 100000; i++)
         REQUIRE(gapbuf_insert(gb, i, i % 40 ? "x" : "\n", 1) == GAPBUF_OK);
     CHECK(gapbuf_length(gb) == 100000 && gapbuf_line_count(gb) == 2501);
-    CHECK(heap.calls > 1 && heap.calls < 60);
+    CHECK(heap.calls > 1 && heap.calls < 200);
     gapbuf_free(gb);
 }
 
@@ -367,10 +478,14 @@ int main(int argc, char **argv) {
     RUN(text_too_large_for_memory_is_refused);
     RUN(lines_follow_newlines);
     RUN(many_newlines_can_arrive_at_once);
+    RUN(newlines_are_found_at_every_offset);
     RUN(any_byte_can_be_stored);
     RUN(text_can_come_from_the_buffer_itself);
     RUN(contiguous_moves_the_gap_out_of_the_range);
-    RUN(contiguous_moves_the_gap_the_shorter_way);
+    RUN(contiguous_moves_a_single_gap_the_shorter_way);
+    RUN(distant_edits_leave_gaps_behind);
+    RUN(gaps_share_their_room);
+    RUN(replacing_across_gaps_finds_enough_room);
     RUN(contiguous_checks_its_range);
     RUN(every_allocation_failure_is_harmless);
     RUN(typing_allocates_rarely);
