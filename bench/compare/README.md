@@ -4,20 +4,20 @@ This benchmark runs the same edits, searches, and copies on several gap buffers
 and ropes. It started from the one in Troy Hinckley's article
 [Text showdown: Gap Buffers vs Ropes](https://coredumped.dev/2023/08/09/text-showdown-gap-buffers-vs-ropes/).
 
-| Name | Structure | Positions | Finds lines |
-|---|---|---|---|
-| gapbuf | Array with up to 32 gaps | Bytes | Yes |
-| [Emacs](https://github.com/emacs-mirror/emacs) 31.1 | Array with 1 gap | Bytes in this benchmark | No |
-| [text-buffer](https://github.com/CeleritasCelery/rune), commit `3df4e5c` | Array with 1 gap, and a tree of character counts | Characters | No |
-| [crop](https://github.com/nomad/crop) 0.4.3 | Rope | Bytes | Yes |
-| [jumprope](https://github.com/josephg/jumprope-rs) 1.1.2 | Skip list | Characters | No, although it counts them internally |
-| [ropey](https://github.com/cessen/ropey) 1.6.1 | Rope | Characters | Yes |
-| ropey 2.0.0-beta.1 | Rope | Bytes | Yes |
-| [Zed](https://github.com/zed-industries/zed), commit `653d9b9` | Rope | Bytes | Yes |
+| Name | Structure | Positions | Finds lines | Moves by visible character |
+|---|---|---|---|---|
+| gapbuf | Array with up to 32 gaps | Bytes | Yes | Yes |
+| [Emacs](https://github.com/emacs-mirror/emacs) 31.1 | Array with 1 gap | Bytes in this benchmark | No | No |
+| [text-buffer](https://github.com/CeleritasCelery/rune), commit `3df4e5c` | Array with 1 gap, and a tree of character counts | Characters | No | No |
+| [crop](https://github.com/nomad/crop) 0.4.3 | Rope | Bytes | Yes | Yes |
+| [jumprope](https://github.com/josephg/jumprope-rs) 1.1.2 | Skip list | Characters | No, although it counts them internally | No |
+| [ropey](https://github.com/cessen/ropey) 1.6.1 | Rope | Characters | Yes | No |
+| ropey 2.0.0-beta.1 | Rope | Bytes | Yes | No |
+| [Zed](https://github.com/zed-industries/zed), commit `653d9b9` | Rope | Bytes | Yes | Within a chunk |
 
 ## Run the benchmark
 
-You need Rust, Git, Python, `curl`, and a C compiler.
+You need Rust, Git, Python, `curl`, `utf8proc`, `pkg-config`, and a C compiler.
 
 ```sh
 ./run.sh                # All timings, about 12 minutes
@@ -55,7 +55,23 @@ best state:
 
 The typing tasks type 100 characters in the middle of the file. `src/editor.rs`,
 which `harness.patch` adds, describes each task. gapbuf's time for `open_file`
-varies between 65 µs and 90 µs from run to run.
+varies between 65 µs and 90 µs from run to run. With a `gapbuf_mirror`,
+`type_with_snapshots` takes 23 µs instead of 1,950 µs.
+
+Pressing an arrow key 1,000 times, for the libraries that can move by visible
+character (grapheme cluster):
+
+| Task | gapbuf | crop | Zed |
+|---|---|---|---|
+| Move right through C code | 3 µs | 181 µs | 54 µs |
+| Move left through C code | 4 µs | 194 µs | 28 µs |
+| Move right through mixed text | 22 µs | 192 µs | 79 µs |
+| Move left through mixed text | 66 µs | 178 µs | 53 µs |
+
+The mixed text has emoji, flags, accented letters, and Asian scripts. gapbuf and
+crop find the same characters in it. Zed's rope looks at one chunk of up to 128
+bytes at a time, so it splits some characters that cross from one chunk to the
+next.
 
 Recorded sessions, in which people type a document or a program from the start:
 
@@ -121,7 +137,8 @@ The whole text:
   [Rope & SumTree](https://zed.dev/blog/zed-decoded-rope-sumtree) that concurrent
   access and snapshots matter more to them than the other differences between
   ropes and gap buffers. The snapshot rows show why: a gap buffer has to copy the
-  text.
+  text. gapbuf's optional `gapbuf_mirror` avoids the copy for one snapshot at a
+  time.
 - The rope results for 256 MB searches vary by up to about 110% between samples.
   Except with regex-cursor, each search of a rope copies the whole text first.
 - The regex search is the best case for a gap buffer, because no gap splits the
@@ -134,6 +151,7 @@ The whole text:
   their latest versions.
 - `editor_tasks` is new. It includes reading, because an editor redraws the screen
   and looks up lines after each edit.
+- `move_by_character` is new.
 - `code_sessions` is new. `bench/sessions.py` generates the sessions from public
   files.
 - `mc_lines` and `load_lines` are new. The original texts for cursors and loading

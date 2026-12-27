@@ -246,7 +246,7 @@ static void distant_edits_leave_gaps_behind(void) {
 static void gaps_share_their_room(void) {
     /* Type much more at each place than the gaps that are left behind can hold,
      * and check that this rarely allocates. */
-    test_heap heap = {0, 0, 0, 0};
+    test_heap heap = {0, 0, 0, 0, 0};
     gapbuf_allocator a = heap_allocator(&heap);
     gapbuf *gb = gapbuf_new(&a);
     static char text[50000];
@@ -306,7 +306,7 @@ static void contiguous_checks_its_range(void) {
 
 static void every_allocation_failure_is_harmless(void) {
     for (size_t fail = 1;; fail++) {
-        test_heap heap = {0, 0, 0, fail};
+        test_heap heap = {0, 0, 0, fail, 0};
         gapbuf_allocator a = heap_allocator(&heap);
         gapbuf *gb = gapbuf_new(&a);
         int failed = gb == NULL;
@@ -336,7 +336,7 @@ static void every_allocation_failure_is_harmless(void) {
 }
 
 static void typing_allocates_rarely(void) {
-    test_heap heap = {0, 0, 0, 0};
+    test_heap heap = {0, 0, 0, 0, 0};
     gapbuf_allocator a = heap_allocator(&heap);
     gapbuf *gb = gapbuf_new(&a);
     for (size_t i = 0; i < 100000; i++)

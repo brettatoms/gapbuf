@@ -3,6 +3,7 @@
 #define _POSIX_C_SOURCE 199309L
 #include "../gapbuf.h"
 #include "../gapbuf_grapheme.h"
+#include "../gapbuf_mirror.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -126,6 +127,31 @@ static gapbuf *load(const char *text, size_t n) {
     return gb;
 }
 
+static gapbuf_mirror *mirror;
+
+/* Type a character, and take a snapshot of the text by copying all of it. */
+static void snapshot_by_copy(gapbuf *gb, size_t i) {
+    type_char(gb, i);
+    size_t n = gapbuf_length(gb);
+    char *copy = malloc(n);
+    if (copy == NULL) exit(1);
+    check(gapbuf_copy(gb, 0, n, copy));
+    sink += (size_t)copy[n / 2];
+    free(copy);
+}
+
+/* The same with gapbuf_mirror. */
+static void snapshot_by_mirror(gapbuf *gb, size_t i) {
+    size_t mid = gapbuf_length(gb) / 2;
+    size_t old_n = i % 2, n = 1 - old_n;
+    check(gapbuf_replace(gb, mid, old_n, "x", n));
+    gapbuf_mirror_record(mirror, mid, old_n, "x", n);
+    const gapbuf *snapshot = gapbuf_mirror_take(mirror);
+    if (snapshot == NULL) exit(1);
+    sink += (size_t)gapbuf_byte_at(snapshot, mid);
+    gapbuf_mirror_release(mirror);
+}
+
 /* Type a key at each of many cursors, which are distance bytes apart.
  * Returns the time for 1 keystroke. With sweep, every other keystroke visits
  * the cursors in reverse, so the gap doesn't return to the first cursor. */
@@ -180,6 +206,11 @@ int main(void) {
         run("random edits", gb, random_edit);
         run("line_start", gb, line_start);
         run("line_at", gb, line_at);
+        run("snapshot, copy", gb, snapshot_by_copy);
+        mirror = gapbuf_mirror_new(gb, NULL);
+        if (mirror == NULL) exit(1);
+        run("snapshot, mirror", gb, snapshot_by_mirror);
+        gapbuf_mirror_free(mirror);
         gapbuf_free(gb);
         free(text);
     }

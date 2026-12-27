@@ -34,6 +34,8 @@ jobs:
       - run: make cpp
       - name: Run the tests with AddressSanitizer and UndefinedBehaviorSanitizer
         run: make sanitize
+      - name: Run the mirror tests with ThreadSanitizer
+        run: make threads
       - name: Run Unicode's grapheme tests
         run: make unicode
 
