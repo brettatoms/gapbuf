@@ -142,41 +142,49 @@ The following table compares gapbuf with other data structures for text, using
 tasks that an editor does. The file is a C source file from Emacs with 40,000
 lines (1.3 MB). Lower is better, and the best result in each row is bold.
 
-| Task | gapbuf | Emacs 31.1 | text-buffer | crop | ropey 2 | Zed |
+| Task | gapbuf | Emacs | vis | Vim | crop | Zed |
 |---|---|---|---|---|---|---|
-| Structure | Gaps | Gap | Gap | Rope | Rope | Rope |
+| Structure | Gaps | Gap | Piece table | Tree of blocks | Rope | Rope |
 | Finds lines quickly | Yes | No | No | Yes | Yes | Yes |
-| Moves by visible character | Yes | No | No | Yes | No | Yes |
-| Type 100 characters, and redraw 50 lines after each | **12 µs** | 36 µs | 40 µs | 20 µs | 24 µs | 966 µs |
-| Type 100 characters, and get the line and column | **6 µs** | 14,800 µs | 14,800 µs | 7 µs | 9 µs | 943 µs |
-| Type 100 characters, and take a snapshot after each | 1,950 µs | 1,960 µs | 2,890 µs | **18 µs** | 24 µs | 937 µs |
-| The same with a `gapbuf_mirror` | 23 µs | – | – | – | – | – |
-| Type 100 characters while output arrives at the end | 38 µs | 2,080 µs | 3,140 µs | **8 µs** | 11 µs | 1,330 µs |
-| Go to 100 lines, and show each one | **10 µs** | 10,400 µs | 10,400 µs | 20 µs | 22 µs | 30 µs |
-| Page through the whole file | **66 µs** | 303 µs | 313 µs | 139 µs | 154 µs | 223 µs |
-| Find 3,240 matches | **55 µs** | **55 µs** | **54 µs** | 86 µs | 88 µs | 399 µs |
-| Replace 3,240 matches | 208 µs | **87 µs** | 330 µs | 453 µs | 610 µs | 37,600 µs |
-| Indent 1,000 lines | 54 µs | **28 µs** | 71 µs | 93 µs | 107 µs | 11,100 µs |
-| Move a line down 100 times | **10 µs** | **10 µs** | 19 µs | 31 µs | 43 µs | 2,090 µs |
-| Paste 3,000 lines, undo, and redo | 38 µs | 24 µs | 28 µs | **12 µs** | 45 µs | 133 µs |
-| Open the file | 85 µs | **19 µs** | 35 µs | 69 µs | 138 µs | 320 µs |
-| Memory overhead after edits | 35% | **2%** | 3% | 71% | 81% | 352% |
+| Moves by visible character | Yes | No | Partly | Partly | Yes | Yes |
+| Type 100 characters, and redraw 50 lines after each | **11 µs** | 36 µs | 31 µs | 206 µs | 20 µs | 958 µs |
+| Type 100 characters, and tokenize 50 lines after each | **198 µs** | 218 µs | 211 µs | 402 µs | 201 µs | 1,180 µs |
+| Type 100 characters, and get the line and column | **6 µs** | 14,600 µs | 158 µs | 92 µs | 7 µs | 939 µs |
+| Type 100 characters, and take a snapshot after each | 1,950 µs | 1,950 µs | 4,080 µs | 98,200 µs | **18 µs** | 928 µs |
+| The same with a `gapbuf_mirror` | 24 µs | – | – | – | – | – |
+| Type 100 characters while output arrives at the end | 38 µs | 2,070 µs | 23 µs | 91 µs | **8 µs** | 1,320 µs |
+| Go to 100 lines, and show each one | **9 µs** | 10,100 µs | 5,590 µs | 204 µs | 20 µs | 32 µs |
+| Page through the whole file | **67 µs** | 275 µs | 359 µs | 1,590 µs | 139 µs | 231 µs |
+| Find 3,240 matches | **55 µs** | **55 µs** | 60 µs | 2,070 µs | 85 µs | 405 µs |
+| Replace 3,240 matches | 209 µs | **84 µs** | 32,400 µs | 4,160 µs | 441 µs | 38,500 µs |
+| Indent 1,000 lines | 55 µs | **27 µs** | 2,610 µs | 916 µs | 93 µs | 11,200 µs |
+| Move a line down 100 times | **10 µs** | **10 µs** | 2,030 µs | 358 µs | 30 µs | 2,080 µs |
+| Paste 3,000 lines, undo, and redo | 39 µs | 23 µs | **3 µs** | 492 µs | 12 µs | 132 µs |
+| Open the file | 80 µs | **19 µs** | **19 µs** | 1,300 µs | 65 µs | 357 µs |
+
+These tasks leave out most of the work in a real editor. For example, updating a
+Tree-sitter syntax tree and finding the highlights on the screen takes about
+3,250 µs after each keystroke in this file, whichever structure stores the text.
 
 Measured on December 27, 2026, on an Apple M3. To read these numbers correctly,
 note the following:
 
 - The first snapshot row copies the text for the gap buffers. A `gapbuf_mirror`
   avoids the copy.
-- The Emacs column measures only the gap functions from Emacs. It and text-buffer
-  can't look up lines, so the benchmark counts newlines from the start of the
-  file. The real Emacs avoids some of that work by remembering earlier results.
+- The Emacs column measures only the gap functions from Emacs 31.1. They can't look
+  up lines, so the benchmark counts newlines from the start of the file. The real
+  Emacs avoids some of that work by remembering earlier results.
+- vis keeps every version of the text for undo, and its times include that.
+- Vim stores separate lines, and the benchmark uses byte positions. Its times
+  include conversions that Vim itself often doesn't need, because it knows the
+  line and column of the cursor.
 - Zed's editor applies all the edits of one command together, which is faster than
   the separate edits in this benchmark.
 - A person can't notice most of these differences. A screen that refreshes 60
   times a second has 16,000 µs for each frame.
 
-[bench/compare](bench/compare/README.md) has more results, including recorded
-editing sessions, multiple cursors, and very large files. It also shows how to
+[bench/compare](bench/compare/README.md) has more results, including four more
+libraries, recorded editing sessions, multiple cursors, and very large files. It also shows how to
 repeat the benchmark.
 
 To choose a data structure, consider the following:
@@ -185,6 +193,9 @@ To choose a data structure, consider the following:
   and that edit code and markup.
 - **A gap buffer without a line index**, like the one in Emacs, uses less memory
   and loads faster. Finding a line then means scanning the text.
+- **A piece table** suits editors that need undo and large pastes to be cheap. In
+  a simple one, like the one in vis, many scattered edits make every later edit
+  slower.
 - **A rope** suits editors that keep many versions of a large file at the same
   time, or that have many cursors far apart.
 

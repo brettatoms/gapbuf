@@ -102,9 +102,11 @@ sanitize: $(B)/test-san $(B)/test-san-small $(B)/test-mirror-san
 VALGRIND := valgrind --quiet --error-exitcode=1 --leak-check=full \
 	--errors-for-leak-kinds=all
 
+# Valgrind runs 1 thread at a time. Without --fair-sched, the thread that edits
+# rarely lets the others run.
 valgrind: $(B)/test $(B)/test-mirror
 	$(VALGRIND) ./$(B)/test 40
-	$(VALGRIND) ./$(B)/test-mirror
+	$(VALGRIND) --fair-sched=yes ./$(B)/test-mirror
 
 cpp: $(B)/test-cpp
 	./$<

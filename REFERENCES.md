@@ -47,6 +47,21 @@ relates to.
   versions. Zed uses it mainly for snapshots and concurrent access, which a gap
   buffer can provide only by copying the text. `bench/compare` includes it.
 
+- Ivan Prikaznov.
+  [The Hidden Complexity of Text Editors](https://prikaz98.github.io/Posts/The%20Hidden%20Complexity%20of%20Text%20Editors.html).
+  December 24, 2026.
+
+  A tour of how editors store, draw, and highlight text, with links to the source
+  code of many of them. It points out that the work on top of the text is often
+  slower than the text storage. The highlighting tasks in `bench/compare` test
+  that, and vis and Vim are included because of this article.
+
+- vis, [text.c](https://github.com/martanne/vis/blob/master/text.c), and Vim,
+  [memline.c](https://github.com/vim/vim/blob/master/src/memline.c).
+
+  A piece table and a tree of blocks from real editors. `bench/compare` measures
+  both.
+
 - GNU Emacs 31.1.
   [src/insdel.c](https://github.com/emacs-mirror/emacs/blob/emacs-31.1/src/insdel.c).
 

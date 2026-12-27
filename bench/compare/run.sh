@@ -1,7 +1,7 @@
 #!/bin/sh
 # Compare gapbuf with other data structures for text editors.
 #
-#   ./run.sh           run the timings (about 10 minutes)
+#   ./run.sh           run the timings (about 15 minutes)
 #   ./run.sh NAME      run the timings that match NAME, such as editor_tasks
 #   ./run.sh memory    report memory overhead
 #   ./run.sh test      check that the libraries produce the right text
@@ -14,23 +14,59 @@ zed=$build/zed
 sessions=$build/compare-sessions
 harness_commit=12b7fb4e1541de27a6b1894b5ff467ff13d7d4bd
 zed_commit=653d9b9fb1201edc55902db5996e190e260f720c
+vis_commit=739d21b1cf22cc2e2d2df1848643f079c8c685ba
+vim_commit=79a9f8873fb53fedc0e2f9a646a1143076ed16ac # 9.2.1607
 emacs=https://raw.githubusercontent.com/emacs-mirror/emacs/emacs-31.1
 file=$build/xdisp.c
 export GAPBUF_DIR COMPARE_SESSIONS="$sessions" COMPARE_FILE="$file"
 
 make -C "$GAPBUF_DIR"
 
-if [ ! -d "$zed" ]; then
-    # Fetch only the crates that Zed's rope needs.
-    rm -rf "$zed.tmp"
-    git init --quiet "$zed.tmp"
-    git -C "$zed.tmp" remote add origin https://github.com/zed-industries/zed
-    git -C "$zed.tmp" sparse-checkout set \
-        crates/rope crates/ztracing crates/ztracing_macro
-    git -C "$zed.tmp" fetch --quiet --depth 1 --filter=blob:none origin "$zed_commit"
-    git -C "$zed.tmp" checkout --quiet FETCH_HEAD
-    mv "$zed.tmp" "$zed"
+# Fetch 1 commit of a repository into a directory. More arguments are the only
+# directories to fetch.
+fetch() {
+    repo=$1 commit=$2 dir=$3
+    shift 3
+    if [ -d "$dir" ]; then return; fi
+    rm -rf "$dir.tmp"
+    git init --quiet "$dir.tmp"
+    git -C "$dir.tmp" remote add origin "https://github.com/$repo"
+    if [ $# -gt 0 ]; then git -C "$dir.tmp" sparse-checkout set "$@"; fi
+    git -C "$dir.tmp" fetch --quiet --depth 1 --filter=blob:none origin "$commit"
+    git -C "$dir.tmp" checkout --quiet FETCH_HEAD
+    mv "$dir.tmp" "$dir"
+}
+fetch zed-industries/zed "$zed_commit" "$zed" \
+    crates/rope crates/ztracing crates/ztracing_macro
+fetch martanne/vis "$vis_commit" "$build/vis"
+fetch vim/vim "$vim_commit" "$build/vim"
+
+${CC:-cc} -O2 -w -I"$build/vis" -c "$here/vis_text.c" -o "$build/vis/bvis.o"
+rm -f "$build/libbvis.a"
+ar rcs "$build/libbvis.a" "$build/vis/bvis.o"
+
+# Build Vim the way that its unit tests do, with everything except main.
+# PKG_CONFIG=false keeps it from using optional libraries.
+if [ ! -f "$build/vim/src/objects/message.o" ]; then
+    (cd "$build/vim" &&
+        PKG_CONFIG=false ./configure --with-features=normal --with-tlib=ncurses \
+            --disable-gui --without-x --disable-darwin --disable-selinux \
+            --disable-gpm --disable-netbeans --disable-nls --disable-canberra \
+            --disable-libsodium --disable-pixman --disable-channel &&
+        cd src && make message_test && make objects/message.o) \
+        > "$build/vim-build.log" 2>&1 ||
+        { tail -20 "$build/vim-build.log"; exit 1; }
 fi
+(
+    cd "$build/vim/src"
+    # Use the flags that Vim uses for its own test.
+    compile=$(make -n -W message_test.c objects/message_test.o | grep -- ' -c ')
+    ${compile%% -o *} -w -o objects/bvim.o "$here/vim_lines.c"
+    rm -f "$build/libbvim.a"
+    find objects -name '*.o' ! -name '*_test.o' ! -name main.o |
+        xargs ar rcs "$build/libbvim.a"
+)
+
 
 if [ ! -f "$build/emacs/insdel.c" ]; then
     mkdir -p "$build/emacs"
