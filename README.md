@@ -204,6 +204,28 @@ To choose a data structure, consider the following:
 - **A rope** suits editors that keep many versions of a large file at the same
   time, or that have many cursors far apart.
 
+## Design tradeoffs
+
+gapbuf aims to be the fastest at what an editor does after each keystroke, to depend on
+nothing, and to work everywhere. It doesn't fully meet these goals in the following cases:
+
+- **Other structures are faster at some tasks.** Ropes and piece trees take snapshots, and
+  some undo steps, faster, because they can share text between versions. A gap buffer changes
+  its text in place, which keeps the text in few pieces and makes it fast to read. For
+  snapshots, use a `gapbuf_mirror`. The
+  [comparison](#comparison-with-other-editors-and-libraries) lists every task that gapbuf
+  loses.
+- **The line index costs memory and time.** It uses 8 bytes for each line on a 64-bit system,
+  and makes opening a file and replacing many matches slower than in Emacs. In return, finding
+  a line doesn't need a scan of the text.
+- **Movement by grapheme cluster needs utf8proc,** because the rules depend on Unicode's
+  tables. This part is optional, and the rest of the library doesn't need it.
+- **SIMD is used only to find line breaks,** on ARM64 and x86 with SSE2. Other processors use
+  `memchr`, with the same results.
+- **Windows is untested.** The code compiles for Windows with Zig's C compiler, but the tests
+  haven't run there. Microsoft's compiler hasn't been tried. The tests also don't run on
+  32-bit systems.
+
 ## References
 
 [REFERENCES.md](REFERENCES.md) lists the papers, articles, and source code that
